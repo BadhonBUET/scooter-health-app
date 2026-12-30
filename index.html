@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Scooty Log</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#f3f6f5;--card:#fff;--fg:#13201e;--mut:#5d6f6b;--line:#dbe4e2;--ac:#0f766e;--bad:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1413;--card:#17211f;--fg:#e8f1ef;--mut:#9bb0ab;--line:#2a3a37;--ac:#2dd4bf;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;padding:16px 16px 90px;max-width:560px;margin-inline:auto}
+h1{font-size:22px;margin:0 0 12px}h2{font-size:16px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px}
+label{display:block;color:var(--mut);font-size:14px;margin:8px 0 4px}
+input{width:100%;padding:12px;font-size:18px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg)}
+input[type=range]{padding:0;accent-color:var(--ac)}
+button{font:inherit;font-weight:600;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+.go{width:100%;background:var(--ac);color:var(--bg);border:0;font-size:20px;padding:18px;margin-top:12px}
+.stop{background:var(--bad)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat b{display:block;font-size:24px}.stat span,.mut{color:var(--mut);font-size:14px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;border:0;font-size:14px}nav button.on{color:var(--ac)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.bad{color:var(--bad)}svg{width:100%;height:120px}
+.small{padding:6px 10px;font-size:13px}
+
+body{padding-bottom:100px}
+h1{font-size:24px;font-weight:800;letter-spacing:-.5px}
+.card{border:0;border-radius:22px;box-shadow:0 4px 18px #0b3b3514}
+.hero{background:linear-gradient(135deg,#0f766e,#1d4ed8);color:#fff;display:flex;align-items:center;gap:18px}
+.ring{width:124px;height:124px;flex:none;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--c) calc(var(--v)*1%),#ffffff33 0)}
+.ring b{width:100px;height:100px;border-radius:50%;background:#0f4f63;display:grid;place-items:center;font-size:28px}
+.hero strong{display:block;font-size:34px;line-height:1.1}
+.go{background:linear-gradient(135deg,#0f766e,#1d4ed8);color:#fff;border-radius:999px;box-shadow:0 8px 20px #0f766e55}
+.stop{background:linear-gradient(135deg,#dc2626,#9f1239)}
+button:active{transform:scale(.97)}
+.stat{background:var(--bg);border-radius:14px;padding:12px}
+nav{left:10px;right:10px;bottom:10px;max-width:540px;margin-inline:auto;border:0;border-radius:22px;box-shadow:0 6px 24px #0003;padding:6px}
+nav button{font-size:12px;padding:8px 0;border-radius:16px;background:none;color:var(--mut)}
+nav button i{display:block;font-style:normal;font-size:20px}
+nav button.on{background:#0f766e22;color:var(--ac)}
+</style>
+</head>
+<body>
+<h1 id="title">Scooty Log</h1>
+<main id="view"></main>
+<nav id="nav"></nav>
+<script>
+"use strict";
+const KEY="scootylog.v1", $=s=>document.querySelector(s);
+const blank=()=>({rides:[],charges:[],active:null,p:{name:"My Scooty",claimed:100,price:10,kwh:1.8,serviceKm:1000,lastServiceKm:0,tyreDays:15,lastTyre:null,warranty:""}});
+let S=blank();
+try{const d=JSON.parse(localStorage.getItem(KEY));if(d)S={...S,...d,p:{...S.p,...d.p}}}catch(e){}
+let tab="Ride",watch=null,lock=null,gpsMsg="";
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert("Could not save. Phone storage may be full or blocked.")}};
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const f=(n,d=1)=>n==null||!isFinite(n)?"–":Number(n).toFixed(d);
+const sum=(a,k)=>a.reduce((t,x)=>t+(+x[k]||0),0);
+const dur=ms=>{const m=Math.floor(ms/60000);return m<60?m+" min":Math.floor(m/60)+" h "+m%60+" min"};
+const rangeOf=list=>{const u=list.filter(r=>r.start-r.end>0&&r.km>0);const used=u.reduce((t,r)=>t+r.start-r.end,0);return used?sum(u,"km")/used*100:null};
+const fullRange=()=>rangeOf(S.rides.filter(r=>r.start-r.end>=5&&r.km>0).slice(-10));
+const health=()=>{const q=S.rides.filter(r=>r.start-r.end>=10&&r.km>0);if(q.length<20)return{need:20-q.length};return{score:rangeOf(q.slice(-10))/rangeOf(q.slice(0,10))*100}};
+const lastPct=()=>{const e=[...S.rides.map(r=>({t:r.t1,v:r.end})),...S.charges.map(c=>({t:c.t,v:c.to}))].sort((a,b)=>b.t-a.t)[0];return e?e.v:100};
+const stat=(v,l)=>`<div class="stat"><b>${v}</b><span>${l}</span></div>`;
+const pctInput=(id,label,v)=>`<label for="${id}">${label}</label><input id="${id}" type="number" inputmode="numeric" min="0" max="100" value="${v}"><input type="range" aria-label="${label}" min="0" max="100" value="${v}" oninput="document.getElementById('${id}').value=this.value">`;
+const readPct=id=>{const s=$("#"+id).value,v=+s;if(s===""||v<0||v>100){alert("Enter a battery percentage from 0 to 100.");return null}return v};
+
+function dist(a,b){const R=6371,r=Math.PI/180,x=(b[0]-a[0])*r,y=(b[1]-a[1])*r;const h=Math.sin(x/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(y/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+function onPos(pos){
+  const A=S.active;if(!A)return;const c=pos.coords;
+  if(c.accuracy>35){gpsMsg="Weak GPS signal";return update()}
+  gpsMsg="GPS OK";const p=[c.latitude,c.longitude],t=pos.timestamp;
+  if(!A.last){A.last=p;A.lastT=t;A.path.push(p)}
+  else{const d=dist(A.last,p),h=(t-A.lastT)/3600000;
+    if(h>0&&d>Math.max(.008,c.accuracy/2000)){const v=d/h;
+      if(v<90){A.km+=d;A.path.push(p);if(h<30/3600)A.max=Math.max(A.max,v)}
+      A.last=p;A.lastT=t}}
+  A.speed=c.speed!=null?c.speed*3.6:null;save();update();
+}
+async function track(){
+  if(!navigator.geolocation){gpsMsg="This device has no GPS access";return}
+  if(watch==null)watch=navigator.geolocation.watchPosition(onPos,e=>{gpsMsg=e.code===1?"Location permission denied":"Waiting for GPS";update()},{enableHighAccuracy:true,maximumAge:0});
+  try{lock=await navigator.wakeLock?.request("screen")}catch(e){}
+}
+function untrack(){if(watch!=null)navigator.geolocation.clearWatch(watch);watch=null;lock?.release().catch(()=>{});lock=null}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&S.active)track()});
+
+function start(){const v=readPct("sp");if(v==null)return;S.active={t0:Date.now(),start:v,km:0,max:0,path:[],last:null};save();gpsMsg="Waiting for GPS";track();render()}
+function stop(){
+  const A=S.active,v=readPct("ep");if(v==null)return;
+  if(v>A.start)return alert("End percentage is higher than start percentage ("+A.start+"%). Please check.");
+  const s=$("#km").value,km=s===""?A.km:+s;if(!(km>=0))return alert("Enter a valid distance.");
+  const step=Math.max(1,Math.ceil(A.path.length/60));
+  S.rides.push({t0:A.t0,t1:Date.now(),start:A.start,end:v,km,max:A.max,path:A.path.filter((_,i)=>i%step==0||i==A.path.length-1)});
+  S.active=null;untrack();save();render();
+  alert(`Ride saved\n${f(km,2)} km, ${A.start-v}% battery used`);
+}
+function cancel(){if(confirm("Discard this ride?")){S.active=null;untrack();save();render()}}
+function update(){const A=S.active;if(!A||!$("#live"))return;$("#live").innerHTML=stat(f(A.km,2),"km")+stat(dur(Date.now()-A.t0),"time")+stat(f(A.speed,0),"km/h now")+stat(f(A.max,0),"km/h top");$("#gps").textContent=gpsMsg}
+setInterval(update,1000);
+
+function check(){const km=+$("#dk").value,fr=fullRange()||+S.p.claimed,have=fr*lastPct()/100,need=km*($("#ret").checked?2:1);
+  $("#ans").innerHTML=!(km>0)?"Enter the distance.":need<=have*.8?`Yes. You need ${f(need)} km and have about ${f(have)} km.`:need<=have?`<span class="bad">Risky. You need ${f(need)} km and have about ${f(have)} km.</span>`:`<span class="bad">No, charge first. You need ${f(need)} km and have about ${f(have)} km.</span>`}
+function route(p){if(!p||p.length<2)return"";const k=Math.cos(p[0][0]*Math.PI/180),xs=p.map(q=>q[1]*k),ys=p.map(q=>-q[0]),x=Math.min(...xs),y=Math.min(...ys),s=Math.max(Math.max(...xs)-x,Math.max(...ys)-y)||1;
+  return`<svg viewBox="-5 -5 110 110" aria-label="Route shape"><polyline fill="none" stroke="var(--ac)" stroke-width="2" points="${p.map((_,i)=>(xs[i]-x)/s*100+","+(ys[i]-y)/s*100).join(" ")}"/></svg>`}
+
+const views={
+Ride(){const A=S.active;if(A)return`<div class="card"><h2>Ride in progress</h2><div class="grid" id="live"></div><p class="mut" id="gps"></p><p class="mut">Keep this screen on. GPS may stop if the phone locks or you switch apps.</p></div>
+  <div class="card">${pctInput("ep","Battery % now",A.start)}<label for="km">Distance in km (only if GPS was wrong)</label><input id="km" type="number" inputmode="decimal" step="0.1" min="0"><button class="go stop" onclick="stop()">Stop ride</button><p><button class="small" onclick="cancel()">Discard ride</button></p></div>`;
+  const fr=fullRange(),v=lastPct(),lr=S.rides.at(-1),end=lr?.path?.at(-1),tot=sum(S.rides,"km");
+  const due=[];if(tot-S.p.lastServiceKm>=S.p.serviceKm)due.push(`Service is due <button class="small" onclick="S.p.lastServiceKm=${tot};save();render()">Done</button>`);
+  if(!S.p.lastTyre||Date.now()-S.p.lastTyre>S.p.tyreDays*864e5)due.push(`Check tyre pressure <button class="small" onclick="S.p.lastTyre=Date.now();save();render()">Done</button>`);
+  return`<div class="card hero"><div class="ring" style="--v:${+v};--c:${v>50?"#4ade80":v>20?"#fbbf24":"#f87171"}"><b>${+v}%</b></div><div><span>${fr?"Estimated range left":"Range left (from claimed)"}</span><strong>${f((fr||S.p.claimed)*v/100,0)} km</strong><span>${f(tot,0)} km ridden in total</span></div></div>
+  <div class="card">${pctInput("sp","Battery % at start",v)}<button class="go" onclick="start()">Start ride</button></div>
+  <div class="card"><h2>Can I make it?</h2><label for="dk">Distance to destination (km)</label><input id="dk" type="number" inputmode="decimal" min="0"><label><input type="checkbox" id="ret" checked style="width:auto"> and back again</label><button onclick="check()">Check</button><p id="ans"></p></div>
+  ${due.length?`<div class="card">${due.map(d=>`<p class="row">${d}</p>`).join("")}</div>`:""}
+  ${end?`<div class="card"><a style="color:var(--ac)" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${+end[0]},${+end[1]}">Where did I last park?</a></div>`:""}`},
+History(){return S.rides.length?S.rides.map((r,i)=>`<div class="card"><div class="row"><b>${f(r.km,2)} km</b><span class="mut">${esc(new Date(r.t0).toLocaleString())}</span></div><p class="mut">${dur(r.t1-r.t0)} · ${+r.start}% → ${+r.end}% · top ${f(r.max,0)} km/h</p>${route(r.path)}<button class="small" onclick="editKm(${i})">Edit distance</button> <button class="small bad" onclick="del('rides',${i})">Delete</button></div>`).reverse().join(""):`<div class="card">No rides yet. Start one from the Ride tab.</div>`},
+Stats(){const R=S.rides,m=new Date();const M=R.filter(r=>{const d=new Date(r.t0);return d.getMonth()==m.getMonth()&&d.getFullYear()==m.getFullYear()}),h=health(),fr=fullRange(),cost=fr?S.p.kwh*S.p.price/fr:null;
+  const card=(t,l)=>`<div class="card"><h2>${t}</h2><div class="grid">${stat(f(sum(l,"km")),"km")}${stat(dur(l.reduce((a,r)=>a+r.t1-r.t0,0)),"riding time")}${stat(l.length,"rides")}${stat(f(l.length?sum(l,"km")/l.length:null),"km per ride")}</div></div>`;
+  return card("This month",M)+card("All time",R)+`<div class="card grid">${stat(f(fr,0)+" km","estimated full range")}${stat(h.score?f(h.score,0)+"%":"–","range health score")}${stat("৳"+f(cost,2),"electricity per km")}${stat("৳"+f(sum(S.charges,"cost"),0),"charging cost logged")}</div>
+  <p class="mut">${h.score?"Compares your last 10 rides with your first 10. It is an estimate, not a battery test.":"Health score needs "+h.need+" more rides that each use at least 10% battery."}</p>`},
+Charge(){return`<div class="card"><h2>Log a charge</h2>${pctInput("cf","Battery % before",lastPct())}${pctInput("ct","Battery % after",100)}<label for="cc">Cost in ৳ (blank = estimate)</label><input id="cc" type="number" inputmode="decimal" min="0"><button class="go" onclick="charge()">Save charge</button></div>`+S.charges.map((c,i)=>`<div class="card row"><span>${esc(new Date(c.t).toLocaleDateString())}: ${+c.from}% → ${+c.to}%, ৳${f(c.cost,0)}</span><button class="small bad" onclick="del('charges',${i})">Delete</button></div>`).reverse().join("")},
+Setup(){const row=(k,l,t="number")=>`<label for="p_${k}">${l}</label><input id="p_${k}" type="${t}" value="${esc(S.p[k])}">`;
+  return`<div class="card"><h2>My scooter</h2>${row("name","Name","text")}${row("claimed","Claimed range (km)")}${row("kwh","Battery capacity (kWh = volts × Ah ÷ 1000)")}${row("price","Electricity price (৳ per kWh)")}${row("serviceKm","Service every (km)")}${row("tyreDays","Tyre check every (days)")}${row("warranty","Warranty ends","date")}<button class="go" onclick="saveP()">Save</button></div>
+  <div class="card"><h2>Backup</h2><p class="mut">Data stays on this phone. Export a copy now and then.</p><button onclick="exp()">Export</button><label for="imp">Restore from a backup file</label><input id="imp" type="file" accept=".json" onchange="imp(this)"></div>`}
+};
+function charge(){const a=readPct("cf"),b=readPct("ct");if(a==null||b==null)return;if(b<=a)return alert("The after value must be higher than the before value.");const s=$("#cc").value;S.charges.push({t:Date.now(),from:a,to:b,cost:s===""?S.p.kwh*(b-a)/100*S.p.price:+s});save();render()}
+function del(k,i){if(confirm("Delete this entry?")){S[k].splice(i,1);save();render()}}
+function editKm(i){const v=prompt("Distance in km",S.rides[i].km.toFixed(2));if(v!==null&&+v>=0){S.rides[i].km=+v;save();render()}}
+function saveP(){for(const k of["name","claimed","kwh","price","serviceKm","tyreDays","warranty"]){const v=$("#p_"+k).value;if(k=="name"||k=="warranty")S.p[k]=v;else if(+v>0)S.p[k]=+v}save();render();alert("Saved")}
+function exp(){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:"application/json"}));a.download="scooty-backup.json";a.click()}
+async function imp(el){try{const d=JSON.parse(await el.files[0].text());if(!Array.isArray(d.rides)||!Array.isArray(d.charges))throw 0;if(!confirm("Replace current data with this backup?"))return;S={...blank(),...d,p:{...blank().p,...d.p}};save();render()}catch(e){alert("That is not a Scooty Log backup file.")}}
+function render(){$("#title").textContent=S.p.name||"Scooty Log";$("#view").innerHTML=views[tab]();$("#nav").innerHTML=Object.keys(views).map(k=>`<button class="${k==tab?"on":""}" onclick="tab='${k}';render()"><i aria-hidden="true">${{Ride:"🛵",History:"🗺️",Stats:"📊",Charge:"⚡",Setup:"⚙️"}[k]}</i>${k}</button>`).join("");update()}
+render();if(S.active)track();
+if("serviceWorker" in navigator&&location.protocol!="file:")navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
