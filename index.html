@@ -185,9 +185,9 @@ const hm=ms=>{const m=Math.ceil(ms/60000);return m<60?m+" min":Math.floor(m/60)+
 function wav(sec,sample){const R=8000,n=R*sec,d=new DataView(new ArrayBuffer(44+n*2)),w=(o,t)=>[...t].forEach((c,i)=>d.setUint8(o+i,c.charCodeAt(0)));
   w(0,"RIFF");d.setUint32(4,36+n*2,true);w(8,"WAVEfmt ");d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,R,true);d.setUint32(28,R*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,"data");d.setUint32(40,n*2,true);
   for(let i=0;i<n;i++)d.setInt16(44+i*2,sample(i/R),true);return URL.createObjectURL(new Blob([d],{type:"audio/wav"}))}
-const QUIET=wav(10,t=>60*Math.sin(2*Math.PI*30*t)),LOUD=wav(10,t=>t%1<.6?(t%.2<.1?30000:22000)*Math.sign(Math.sin(2*Math.PI*950*t)):0);
+const QUIET=wav(10,t=>60*Math.sin(2*Math.PI*30*t)),LOUD=wav(7,t=>{const u=t%2.4;return[523.25,659.25,783.99].reduce((v,f,k)=>{const x=u-k*.18;return x<0?v:v+5000*Math.min(1,x/.02)*Math.exp(-x*3.5)*Math.sin(2*Math.PI*f*x)},0)});
 const au=new Audio();au.loop=true;let ringing="",testAt=0;
-function play(src,title){if(au.src!==src)au.src=src;au.play().catch(()=>{});if("mediaSession" in navigator)navigator.mediaSession.metadata=new MediaMetadata({title,artist:"Scooty Log"})}
+function play(src,title){if(au.src!==src)au.src=src;au.loop=src===QUIET;au.play().catch(()=>{});if("mediaSession" in navigator)navigator.mediaSession.metadata=new MediaMetadata({title,artist:"Scooty Log"})}
 function guard(){play(QUIET,"Charging alarm is on")}
 function hush(){ringing="";testAt=0;au.pause();au.removeAttribute("src");navigator.vibrate?.(0)}
 function stopAlarm(){hush();if(S.chg?.since&&!S.chg.alerted)guard();render()}
@@ -196,8 +196,8 @@ function chgStart(){const v=readPct("cf");if(v==null)return;if(S.active)return a
 function chgPause(){const c=S.chg;if(c.since){c.done=chgMs();c.since=null;hush()}else{c.since=Date.now();if(!c.alerted)guard()}save();render()}
 function chgStop(){const b=readPct("cn");if(b==null)return;const a=S.chg.from;if(b<a)return alert("The battery now cannot be lower than when you started.");S.charges.push({t:Date.now(),from:a,to:b,ms:chgMs(),cost:S.p.kwh*(b-a)/100*S.p.price});S.chg=null;hush();save();render();alert("Charge saved. Battery is now "+b+"%.")}
 function chgCancel(){if(confirm("Discard this charging session?")){S.chg=null;hush();save();render()}}
-function ring(msg){ringing=msg;play(LOUD,msg);navigator.vibrate?.([800,300,800,300,800]);
-  if(window.Notification&&Notification.permission=="granted")navigator.serviceWorker?.ready.then(r=>r.showNotification("Scooty charging",{body:msg,icon:"icon-192.png",vibrate:[800,300,800],requireInteraction:true})).catch(()=>{});
+function ring(msg){ringing=msg;play(LOUD,msg);navigator.vibrate?.([200,150,200]);
+  if(window.Notification&&Notification.permission=="granted")navigator.serviceWorker?.ready.then(r=>r.showNotification("Scooty charging",{body:msg,icon:"icon-192.png",vibrate:[200,150,200],requireInteraction:true})).catch(()=>{});
   render()}
 function chgTick(){if(testAt&&Date.now()>=testAt){testAt=0;ring("Test alarm. The background alarm worked.")}
   const c=S.chg;if(!c)return;const v=chgPct();
@@ -206,7 +206,8 @@ function chgTick(){if(testAt&&Date.now()>=testAt){testAt=0;ring("Test alarm. The
     $("#eta").textContent=c.since&&toPct(S.p.target)?`Alarm due about ${clock(Date.now()+toPct(S.p.target))}. Don't swipe the app away. Keep media volume up.`:""}}
 setInterval(chgTick,1000);
 au.addEventListener("timeupdate",chgTick);
-const alarmCard=()=>ringing?`<div class="card"><h2>🔔 ${esc(ringing)}</h2><button class="go stop" onclick="stopAlarm()">Stop alarm</button></div>`:"";
+au.addEventListener("ended",()=>{if(S.chg?.since&&!S.chg.alerted)guard()});
+const alarmCard=()=>ringing?`<div class="card"><h2>🔔 ${esc(ringing)}</h2><button class="go stop" onclick="stopAlarm()">OK, got it</button></div>`:"";
 const timerCard=()=>S.chg?`<div class="card"><h2>⚡ Charging timer</h2><div class="grid" id="cl"></div><p class="mut" id="eta"></p>${S.chg.since&&!S.chg.alerted&&au.paused?`<p><button onclick="guard();render()">🔔 Turn alarm on</button></p>`:""}<p><button onclick="chgPause()">${S.chg.since?"Pause":"Resume"}</button> <button class="small" onclick="chgCancel()">Discard</button></p>${pctInput("cn","Battery % shown now (check before stopping)",Math.floor(chgPct()))}<button class="go stop" onclick="chgStop()">Stop charging</button></div>`:`<div class="card"><h2>⚡ Charging timer</h2>${pctInput("cf","Battery % now",lastPct())}<button class="go" onclick="chgStart()">Start charging</button></div>`;
 function charge(){const a=readPct("ca"),b=readPct("ct");if(a==null||b==null)return;if(b<=a)return alert("The after value must be higher than the before value.");const s=$("#cc").value;S.charges.push({t:Date.now(),from:a,to:b,cost:s===""?S.p.kwh*(b-a)/100*S.p.price:+s});save();render()}
 function del(k,i){if(confirm("Delete this entry?")){S[k].splice(i,1);editing=null;save();render()}}
