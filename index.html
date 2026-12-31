@@ -45,14 +45,14 @@ nav button i{display:block;font-style:normal;font-size:20px}
 nav button.on{background:#0f766e22;color:var(--ac)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.chips label{margin:0;border:1px solid var(--line);border-radius:999px;padding:8px 12px}.chips input{width:auto;margin:0 6px 0 0}
 .bars{display:flex;align-items:flex-end;gap:6px;height:130px;margin-bottom:14px}.bars div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;text-align:center;font-size:12px;color:var(--mut);height:100%}.bars i{display:block;background:var(--ac);border-radius:6px 6px 0 0}
-#mapbox{position:fixed;inset:0;z-index:2000;background:var(--bg);display:none;flex-direction:column}#mapbox button{margin:8px}#map{flex:1}
+#mapbox{position:fixed;inset:0;z-index:2000;background:var(--bg);display:none;flex-direction:column}#mapbox button{margin:8px}#map{flex:1;min-height:0;overflow:hidden;touch-action:none;background:#e8eef0}
 </style>
 </head>
 <body>
 <h1 id="title">Scooty Log</h1>
 <main id="view"></main>
 <nav id="nav"></nav>
-<div id="mapbox"><button onclick="closeMap()">✕ Close map</button><div id="map"></div></div>
+<div id="mapbox"><div><button onclick="closeMap()">✕ Close</button><button aria-label="Zoom in" onclick="zoom(1)">＋</button><button aria-label="Zoom out" onclick="zoom(-1)">－</button><span class="mut">© OpenStreetMap contributors</span></div><div id="map"></div></div>
 <script>
 "use strict";
 const KEY="scootylog.v1", $=s=>document.querySelector(s);
@@ -137,16 +137,25 @@ function tripDetails(r,i){const st=r.stops||[],p=r.path||[],waits=st.filter(x=>!
   ${r.stops?`<p class="mut">Waited ${w?dur(w):"0 min"} in ${waits.length} stop${waits.length==1?"":"s"} · moving about ${dur(Math.max(0,r.t1-r.t0-st.reduce((a,x)=>a+x.ms,0)))}</p>`:""}
   ${p.length?`<details><summary>Trip record</summary><p>${clock(r.t0)} Started: ${mapLink(p[0],esc(placeAt(p[0])||"start point"))}</p>${st.map(x=>`<p>${clock(x.t)} ${x.gap?"No GPS":"Waited"} ${dur(x.ms)} at ${mapLink(x.p,esc(placeAt(x.p)||"this spot"))}</p>`).join("")}<p>${clock(r.t1)} Ended: ${mapLink(p.at(-1),esc(placeAt(p.at(-1))||"end point"))}</p></details>`:""}
   ${p.length>1?`<p><button class="small" onclick="showMap(${i})">View route on map</button></p>`:""}`}
-const CDN="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/";
-let map=null;
-function loadMap(){return window.L?Promise.resolve():new Promise((ok,no)=>{const c=document.createElement("link");c.rel="stylesheet";c.href=CDN+"leaflet.css";c.integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H";c.crossOrigin="anonymous";const j=document.createElement("script");j.src=CDN+"leaflet.js";j.integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH";j.crossOrigin="anonymous";j.onload=ok;j.onerror=()=>{j.remove();no()};document.head.append(c,j)})}
-async function showMap(i){const r=S.rides[i];try{await loadMap()}catch(e){return alert("The street map needs internet. The route shape is still shown here.")}
-  closeMap();$("#mapbox").style.display="flex";map=L.map("map");L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap contributors"}).addTo(map);
-  const line=L.polyline(r.path,{color:"#1d4ed8",weight:5}).addTo(map);map.fitBounds(line.getBounds(),{padding:[30,30]});
-  const dot=(p,color,text)=>L.circleMarker(p,{radius:8,color,fillOpacity:.9}).addTo(map).bindPopup(text);
-  dot(r.path[0],"#15803d","Start "+clock(r.t0));dot(r.path.at(-1),"#dc2626","End "+clock(r.t1));
-  (r.stops||[]).filter(x=>!x.gap).forEach(x=>dot(x.p,"#d97706","Waited "+dur(x.ms)+" from "+clock(x.t)))}
-function closeMap(){map?.remove();map=null;$("#mapbox").style.display="none"}
+let view=null;
+const merc=(p,z)=>{const n=256*2**z,la=p[0]*Math.PI/180;return[(p[1]+180)/360*n,(1-Math.asinh(Math.tan(la))/Math.PI)/2*n]};
+function showMap(i){const r=S.rides[i];if(!r?.path||r.path.length<2)return alert("GPS did not record enough points for this ride.");
+  $("#mapbox").style.display="flex";const box=$("#map"),W=box.clientWidth,H=box.clientHeight;let z=17,xs,ys;
+  for(;z>2;z--){const q=r.path.map(p=>merc(p,z));xs=q.map(a=>a[0]);ys=q.map(a=>a[1]);if(Math.max(...xs)-Math.min(...xs)<W-60&&Math.max(...ys)-Math.min(...ys)<H-60)break}
+  const q=r.path.map(p=>merc(p,z));xs=q.map(a=>a[0]);ys=q.map(a=>a[1]);
+  view={r,z,x:(Math.min(...xs)+Math.max(...xs))/2,y:(Math.min(...ys)+Math.max(...ys))/2};draw()}
+function draw(){if(!view)return;const{r,z,x,y}=view,box=$("#map"),W=box.clientWidth,H=box.clientHeight,ox=x-W/2,oy=y-H/2,n=2**z;
+  let o=`<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="width:100%;height:100%;display:block">`;
+  for(let tx=Math.floor(ox/256);tx*256<ox+W;tx++)for(let ty=Math.floor(oy/256);ty*256<oy+H;ty++)if(ty>=0&&ty<n)o+=`<image href="https://tile.openstreetmap.org/${z}/${(tx%n+n)%n}/${ty}.png" x="${tx*256-ox}" y="${ty*256-oy}" width="256" height="256"/>`;
+  const at=p=>{const a=merc(p,z);return[a[0]-ox,a[1]-oy]},dot=(p,c,t)=>{const[a,b]=at(p);return`<circle cx="${a}" cy="${b}" r="9" fill="${c}" stroke="#fff" stroke-width="3"/><text x="${a+13}" y="${b+5}" font-size="14" font-weight="700" fill="#111" stroke="#fff" stroke-width="4" paint-order="stroke">${esc(t)}</text>`};
+  o+=`<polyline fill="none" stroke="#1d4ed8" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="${r.path.map(p=>at(p).join(",")).join(" ")}"/>`;
+  (r.stops||[]).filter(s=>!s.gap).forEach(s=>o+=dot(s.p,"#d97706","Waited "+dur(s.ms)));
+  o+=dot(r.path[0],"#15803d","Start")+dot(r.path.at(-1),"#dc2626","End");box.innerHTML=o+"</svg>"}
+function zoom(d){if(!view)return;const z=Math.min(19,Math.max(3,view.z+d)),k=2**(z-view.z);view.x*=k;view.y*=k;view.z=z;draw()}
+function closeMap(){view=null;$("#map").innerHTML="";$("#mapbox").style.display="none"}
+{const m=$("#map");let last=null;m.onpointerdown=e=>{last=[e.clientX,e.clientY];m.setPointerCapture(e.pointerId)};
+  m.onpointermove=e=>{if(!last||!view)return;view.x-=e.clientX-last[0];view.y-=e.clientY-last[1];last=[e.clientX,e.clientY];draw()};
+  m.onpointerup=m.onpointercancel=()=>last=null}
 function chart(){const n=new Date(),M=[...Array(6)].map((_,k)=>{const d=new Date(n.getFullYear(),n.getMonth()-5+k,1),same=t=>{const x=new Date(t);return x.getMonth()==d.getMonth()&&x.getFullYear()==d.getFullYear()},l=S.rides.filter(r=>same(r.t0));
     return{m:d.toLocaleString([],{month:"short"}),km:sum(l,"km"),cost:sum(S.charges.filter(c=>same(c.t)),"cost"),range:rangeOf(l.filter(r=>r.start-r.end>=5))||0}});
   const bars=(k,title)=>{const max=Math.max(...M.map(x=>x[k]),1);return`<p class="mut">${title}</p><div class="bars">${M.map(x=>`<div><span>${x[k]?f(x[k],0):""}</span><i style="height:${x[k]/max*70}%"></i>${x.m}</div>`).join("")}</div>`};
@@ -173,7 +182,7 @@ Stats(){const R=S.rides,m=new Date();const M=R.filter(r=>{const d=new Date(r.t0)
   const card=(t,l)=>`<div class="card"><h2>${t}</h2><div class="grid">${stat(f(sum(l,"km")),"km")}${stat(dur(l.reduce((a,r)=>a+r.t1-r.t0,0)),"riding time")}${stat(l.length,"rides")}${stat(f(l.length?sum(l,"km")/l.length:null),"km per ride")}</div></div>`;
   return card("This month",M)+chart()+card("All time",R)+`<div class="card grid">${stat(f(fr,0)+" km","estimated full range")}${stat(h.score?f(h.score,0)+"%":"–","range health score")}${stat("৳"+f(cost,2),"electricity per km")}${stat("৳"+f(sum(S.charges,"cost"),0),"charging cost logged")}</div>
   <p class="mut">${h.score?"Compares your last 10 rides with your first 10. It is an estimate, not a battery test.":"Health score needs "+h.need+" more rides that each use at least 10% battery."}</p>`},
-Charge(){return alarmCard()+timerCard()+`<div class="card"><h2>Check the alarm</h2><p class="mut">Run this once to see if your phone lets it ring in the background.</p><button onclick="play(LOUD,'Alarm sound')">🔊 Play sound now</button> <button onclick="testAlarm()">Test alarm in 2 minutes</button> <button onclick="hush();render()">Stop sound</button><p class="mut">Alarm version 3</p></div>`+`<div class="card"><h2>Add a past charge by hand</h2>${pctInput("ca","Battery % before",lastPct())}${pctInput("ct","Battery % after",100)}<label for="cc">Cost in ৳ (blank = estimate)</label><input id="cc" type="number" inputmode="decimal" min="0"><button class="go" onclick="charge()">Save charge</button></div>`+S.charges.map((c,i)=>`<div class="card row"><span>${esc(new Date(c.t).toLocaleDateString())}: ${+c.from}% → ${+c.to}%, ৳${f(c.cost,0)}${c.ms?", "+hm(c.ms):""}</span><button class="small bad" onclick="del('charges',${i})">Delete</button></div>`).reverse().join("")},
+Charge(){return alarmCard()+timerCard()+`<div class="card"><h2>Check the alarm</h2><p class="mut">Run this once to see if your phone lets it ring in the background.</p><button onclick="play(LOUD,'Alarm sound')">🔊 Play sound now</button> <button onclick="testAlarm()">Test alarm in 2 minutes</button> <button onclick="hush();render()">Stop sound</button><p class="mut">App version 4</p></div>`+`<div class="card"><h2>Add a past charge by hand</h2>${pctInput("ca","Battery % before",lastPct())}${pctInput("ct","Battery % after",100)}<label for="cc">Cost in ৳ (blank = estimate)</label><input id="cc" type="number" inputmode="decimal" min="0"><button class="go" onclick="charge()">Save charge</button></div>`+S.charges.map((c,i)=>`<div class="card row"><span>${esc(new Date(c.t).toLocaleDateString())}: ${+c.from}% → ${+c.to}%, ৳${f(c.cost,0)}${c.ms?", "+hm(c.ms):""}</span><button class="small bad" onclick="del('charges',${i})">Delete</button></div>`).reverse().join("")},
 Setup(){const row=(k,l,t="number")=>`<label for="p_${k}">${l}</label><input id="p_${k}" type="${t}" value="${esc(S.p[k])}">`;
   return`<div class="card"><h2>My scooter</h2>${row("name","Name","text")}${row("claimed","Claimed range (km)")}${row("kwh","Battery capacity (kWh = volts × Ah ÷ 1000)")}${row("price","Electricity price (৳ per kWh)")}${row("serviceKm","Service every (km)")}${row("tyreDays","Tyre check every (days)")}${row("low","Remind me to charge at or below (%)")}${row("hours","Full charge time, 0 to 100% (hours)")}${row("target","Charging alarm at (%)")}${row("warranty","Warranty ends","date")}<button class="go" onclick="saveP()">Save</button></div>
   <div class="card"><h2>Backup</h2><p class="mut">Data stays on this phone. Export a copy now and then.</p><button onclick="exp()">Export</button><label for="imp">Restore from a backup file</label><input id="imp" type="file" accept=".json" onchange="imp(this)"></div>`}
