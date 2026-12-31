@@ -56,7 +56,7 @@ nav button.on{background:#0f766e22;color:var(--ac)}
 <script>
 "use strict";
 const KEY="scootylog.v1", $=s=>document.querySelector(s);
-const blank=()=>({rides:[],charges:[],places:[],active:null,p:{name:"My Scooty",claimed:100,price:10,kwh:1.8,serviceKm:1000,lastServiceKm:0,tyreDays:15,low:25,lastTyre:null,warranty:""}});
+const blank=()=>({rides:[],charges:[],places:[],chg:null,active:null,p:{name:"My Scooty",claimed:100,price:10,kwh:1.8,serviceKm:1000,lastServiceKm:0,tyreDays:15,low:25,hours:6,target:90,lastTyre:null,warranty:""}});
 let S=blank();
 try{const d=JSON.parse(localStorage.getItem(KEY));if(d)S={...S,...d,p:{...S.p,...d.p}}}catch(e){}
 let editing=null,tab="Ride",watch=null,lock=null,gpsMsg="";
@@ -80,6 +80,10 @@ const readTags=()=>[...document.querySelectorAll("input[name=tag]:checked")].map
 const round=p=>[+p[0].toFixed(5),+p[1].toFixed(5)];
 function addStop(A,now,gap){const ms=now-A.anchorT;if(ms>=60000)A.stops.push({p:round(A.anchor),t:A.anchorT,ms,gap})}
 function stay(A,p,t){A.stops??=[];if(!A.anchor){A.anchor=p;A.anchorT=t}else{const d=dist(A.anchor,p);if(d>.03){addStop(A,t,d>.15&&t-A.seenT>=60000);A.anchor=p;A.anchorT=t}}A.seenT=t}
+function topSpeed(A,c,p,t){let v=null;
+  if(c.accuracy<=20){if(c.speed!=null)v=c.speed*3.6;else if(!A.ref)A.ref={p,t};else if(t-A.ref.t>=5000){if(t-A.ref.t<15000)v=dist(A.ref.p,p)/((t-A.ref.t)/3600000);A.ref={p,t}}}
+  if(v==null||v>80)return;A.sp=[...(A.sp||[]),{v,t}].filter(x=>t-x.t<=20000).slice(-3);
+  if(A.sp.length==3)A.max=Math.max(A.max,A.sp.map(x=>x.v).sort((a,b)=>a-b)[1])}
 function onPos(pos){
   const A=S.active;if(!A)return;const c=pos.coords;
   if(c.accuracy>35){gpsMsg="Weak GPS signal";return update()}
@@ -87,9 +91,9 @@ function onPos(pos){
   if(!A.last){A.last=p;A.lastT=t;A.path.push(p)}
   else{const d=dist(A.last,p),h=(t-A.lastT)/3600000;
     if(h>0&&d>Math.max(.008,c.accuracy/2000)){const v=d/h;
-      if(v<90){A.km+=d;A.path.push(p);if(h<30/3600)A.max=Math.max(A.max,v)}
+      if(v<90){A.km+=d;A.path.push(p)}
       A.last=p;A.lastT=t}}
-  A.speed=c.speed!=null?c.speed*3.6:null;save();update();
+  A.speed=c.speed!=null?c.speed*3.6:null;topSpeed(A,c,p,t);save();update();
 }
 async function track(){
   if(!navigator.geolocation){gpsMsg="This device has no GPS access";return}
@@ -99,14 +103,18 @@ async function track(){
 function untrack(){if(watch!=null)navigator.geolocation.clearWatch(watch);watch=null;lock?.release().catch(()=>{});lock=null}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&S.active)track()});
 
-function start(){const v=readPct("sp");if(v==null)return;S.active={t0:Date.now(),start:v,km:0,max:0,path:[],last:null};save();gpsMsg="Waiting for GPS";track();render()}
+function start(){const v=readPct("sp");if(v==null)return;if(S.chg)return alert("Stop the charging timer on the Charge tab first.");
+  const had=S.rides.length||S.charges.length,prev=lastPct(),drain=had&&v<prev?prev-v:0;
+  if(drain)alert(`Battery drained ${drain}% while parked (from ${prev}% to ${v}%).`);
+  else if(had&&v>prev&&!confirm(`Battery is ${v-prev}% higher than last recorded (${prev}%). Did you charge without logging it? Tap OK to start.`))return;
+  S.active={drain,t0:Date.now(),start:v,km:0,max:0,path:[],last:null};save();gpsMsg="Waiting for GPS";track();render()}
 function stop(){
   const A=S.active,v=readPct("ep");if(v==null)return;
   if(v>A.start)return alert("End percentage is higher than start percentage ("+A.start+"%). Please check.");
   const s=$("#km").value,km=s===""?A.km:+s;if(!(km>=0))return alert("Enter a valid distance.");
   A.stops??=[];if(A.anchor)addStop(A,Date.now(),false);
   const step=Math.max(1,Math.ceil(A.path.length/150));
-  S.rides.push({t0:A.t0,t1:Date.now(),start:A.start,end:v,km,max:A.max,path:A.path.filter((_,i)=>i%step==0||i==A.path.length-1).map(round),stops:A.stops,tags:readTags(),note:$("#note").value.trim()});
+  S.rides.push({drain:A.drain,t0:A.t0,t1:Date.now(),start:A.start,end:v,km,max:A.max,path:A.path.filter((_,i)=>i%step==0||i==A.path.length-1).map(round),stops:A.stops,tags:readTags(),note:$("#note").value.trim()});
   S.active=null;untrack();save();render();
   alert(`Ride saved\n${f(km,2)} km, ${A.start-v}% battery used${v<=S.p.low?"\n\n⚡ Battery is "+v+"%. Please charge your scooter.":""}`);
 }
@@ -120,8 +128,8 @@ function here(ok){if(!navigator.geolocation)return alert("This device has no GPS
 function addPlace(){const n=$("#pn").value.trim();if(!n)return alert("Type a name, such as Home.");here(q=>{const i=S.places.findIndex(p=>p.name.toLowerCase()==n.toLowerCase()),v={name:n,lat:q[0],lon:q[1]};if(i<0)S.places.push(v);else if(confirm("Replace the saved spot "+S.places[i].name+"?"))S.places[i]=v;else return;save();render()})}
 function goPlace(i){const p=S.places[i];here(q=>{if(!$("#dk"))return;const km=Math.max(.1,dist(q,[p.lat,p.lon])*1.3);$("#dk").value=km.toFixed(1);check();$("#ans").insertAdjacentHTML("beforeend",`<br><span class="mut">Distance to ${esc(p.name)} is a rough guess from the straight line.</span>`)})}
 function placesCard(){return`<div class="card"><h2>📍 My places</h2>${S.places.map((p,i)=>`<p class="row"><b>${esc(p.name)}</b><span><button class="small" onclick="goPlace(${i})">Can I reach?</button> <a class="mut" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${+p.lat},${+p.lon}">Map</a> <button class="small bad" aria-label="Delete place" onclick="del('places',${i})">✕</button></span></p>`).join("")}<label for="pn">Save where I am now as</label><input id="pn" list="pl" placeholder="Home, Office, College, Market"><datalist id="pl"><option value="Home"><option value="Office"><option value="College"><option value="Market"></datalist><p><button onclick="addPlace()">Save this spot</button></p></div>`}
-function saveRide(i){const r=S.rides[i],a=readPct("es");if(a==null)return;const b=readPct("ee");if(b==null)return;const s=$("#ek").value,k=+s;if(b>a)return alert("End percentage cannot be higher than start percentage.");if(s===""||!(k>=0))return alert("Enter a valid distance.");r.start=a;r.end=b;r.km=k;r.tags=readTags();r.note=$("#note").value.trim();editing=null;save();render()}
-const editForm=(r,i)=>`<label for="es">Battery % at start</label><input id="es" type="number" inputmode="numeric" min="0" max="100" value="${+r.start}"><label for="ee">Battery % at end</label><input id="ee" type="number" inputmode="numeric" min="0" max="100" value="${+r.end}"><label for="ek">Distance (km)</label><input id="ek" type="number" inputmode="decimal" step="0.01" min="0" value="${(+r.km).toFixed(2)}">${tagInputs(r.tags,r.note)}<p><button onclick="saveRide(${i})">Save changes</button> <button onclick="editing=null;render()">Cancel</button></p>`;
+function saveRide(i){const r=S.rides[i],a=readPct("es");if(a==null)return;const b=readPct("ee");if(b==null)return;const s=$("#ek").value,k=+s;if(b>a)return alert("End percentage cannot be higher than start percentage.");if(s===""||!(k>=0))return alert("Enter a valid distance.");r.start=a;r.end=b;r.km=k;const m=$("#em").value;if(m!==""&&+m>=0)r.max=+m;r.tags=readTags();r.note=$("#note").value.trim();editing=null;save();render()}
+const editForm=(r,i)=>`<label for="es">Battery % at start</label><input id="es" type="number" inputmode="numeric" min="0" max="100" value="${+r.start}"><label for="ee">Battery % at end</label><input id="ee" type="number" inputmode="numeric" min="0" max="100" value="${+r.end}"><label for="ek">Distance (km)</label><input id="ek" type="number" inputmode="decimal" step="0.01" min="0" value="${(+r.km).toFixed(2)}"><label for="em">Top speed (km/h)</label><input id="em" type="number" inputmode="decimal" min="0" value="${(+r.max).toFixed(0)}">${tagInputs(r.tags,r.note)}<p><button onclick="saveRide(${i})">Save changes</button> <button onclick="editing=null;render()">Cancel</button></p>`;
 const mapLink=(p,t)=>`<a style="color:var(--ac)" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${+p[0]},${+p[1]}">${t}</a>`;
 const clock=t=>new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
 function tripDetails(r,i){const st=r.stops||[],p=r.path||[],waits=st.filter(x=>!x.gap),w=waits.reduce((a,x)=>a+x.ms,0);
@@ -160,22 +168,52 @@ Ride(){const A=S.active;if(A)return`<div class="card"><h2>Ride in progress</h2><
   ${placesCard()}
   ${due.length?`<div class="card">${due.map(d=>`<p class="row">${d}</p>`).join("")}</div>`:""}
   ${end?`<div class="card"><a style="color:var(--ac)" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${+end[0]},${+end[1]}">Where did I last park?</a></div>`:""}`},
-History(){return S.rides.length?S.rides.map((r,i)=>`<div class="card"><div class="row"><b>${f(r.km,2)} km</b><span class="mut">${esc(new Date(r.t0).toLocaleString())}</span></div>${trip(r)}<p class="mut">${dur(r.t1-r.t0)} · ${+r.start}% → ${+r.end}% · top ${f(r.max,0)} km/h</p>${tripDetails(r,i)}${route(r.path)}${editing===i?editForm(r,i):`<button class="small" onclick="editing=${i};render()">Edit</button> <button class="small bad" onclick="del('rides',${i})">Delete</button>`}</div>`).reverse().join(""):`<div class="card">No rides yet. Start one from the Ride tab.</div>`},
+History(){return S.rides.length?S.rides.map((r,i)=>`<div class="card"><div class="row"><b>${f(r.km,2)} km</b><span class="mut">${esc(new Date(r.t0).toLocaleString())}</span></div>${trip(r)}<p class="mut">${dur(r.t1-r.t0)} · ${+r.start}% → ${+r.end}% · top ${f(r.max,0)} km/h</p>${r.drain?`<p class="mut">Drained ${+r.drain}% while parked before this ride</p>`:""}${tripDetails(r,i)}${route(r.path)}${editing===i?editForm(r,i):`<button class="small" onclick="editing=${i};render()">Edit</button> <button class="small bad" onclick="del('rides',${i})">Delete</button>`}</div>`).reverse().join(""):`<div class="card">No rides yet. Start one from the Ride tab.</div>`},
 Stats(){const R=S.rides,m=new Date();const M=R.filter(r=>{const d=new Date(r.t0);return d.getMonth()==m.getMonth()&&d.getFullYear()==m.getFullYear()}),h=health(),fr=fullRange(),cost=fr?S.p.kwh*S.p.price/fr:null;
   const card=(t,l)=>`<div class="card"><h2>${t}</h2><div class="grid">${stat(f(sum(l,"km")),"km")}${stat(dur(l.reduce((a,r)=>a+r.t1-r.t0,0)),"riding time")}${stat(l.length,"rides")}${stat(f(l.length?sum(l,"km")/l.length:null),"km per ride")}</div></div>`;
   return card("This month",M)+chart()+card("All time",R)+`<div class="card grid">${stat(f(fr,0)+" km","estimated full range")}${stat(h.score?f(h.score,0)+"%":"–","range health score")}${stat("৳"+f(cost,2),"electricity per km")}${stat("৳"+f(sum(S.charges,"cost"),0),"charging cost logged")}</div>
   <p class="mut">${h.score?"Compares your last 10 rides with your first 10. It is an estimate, not a battery test.":"Health score needs "+h.need+" more rides that each use at least 10% battery."}</p>`},
-Charge(){return`<div class="card"><h2>Log a charge</h2>${pctInput("cf","Battery % before",lastPct())}${pctInput("ct","Battery % after",100)}<label for="cc">Cost in ৳ (blank = estimate)</label><input id="cc" type="number" inputmode="decimal" min="0"><button class="go" onclick="charge()">Save charge</button></div>`+S.charges.map((c,i)=>`<div class="card row"><span>${esc(new Date(c.t).toLocaleDateString())}: ${+c.from}% → ${+c.to}%, ৳${f(c.cost,0)}</span><button class="small bad" onclick="del('charges',${i})">Delete</button></div>`).reverse().join("")},
+Charge(){return alarmCard()+timerCard()+`<div class="card"><h2>Check the alarm</h2><p class="mut">Run this once to see if your phone lets it ring in the background.</p><button onclick="testAlarm()">Test alarm in 2 minutes</button></div>`+`<div class="card"><h2>Add a past charge by hand</h2>${pctInput("ca","Battery % before",lastPct())}${pctInput("ct","Battery % after",100)}<label for="cc">Cost in ৳ (blank = estimate)</label><input id="cc" type="number" inputmode="decimal" min="0"><button class="go" onclick="charge()">Save charge</button></div>`+S.charges.map((c,i)=>`<div class="card row"><span>${esc(new Date(c.t).toLocaleDateString())}: ${+c.from}% → ${+c.to}%, ৳${f(c.cost,0)}${c.ms?", "+hm(c.ms):""}</span><button class="small bad" onclick="del('charges',${i})">Delete</button></div>`).reverse().join("")},
 Setup(){const row=(k,l,t="number")=>`<label for="p_${k}">${l}</label><input id="p_${k}" type="${t}" value="${esc(S.p[k])}">`;
-  return`<div class="card"><h2>My scooter</h2>${row("name","Name","text")}${row("claimed","Claimed range (km)")}${row("kwh","Battery capacity (kWh = volts × Ah ÷ 1000)")}${row("price","Electricity price (৳ per kWh)")}${row("serviceKm","Service every (km)")}${row("tyreDays","Tyre check every (days)")}${row("low","Remind me to charge at or below (%)")}${row("warranty","Warranty ends","date")}<button class="go" onclick="saveP()">Save</button></div>
+  return`<div class="card"><h2>My scooter</h2>${row("name","Name","text")}${row("claimed","Claimed range (km)")}${row("kwh","Battery capacity (kWh = volts × Ah ÷ 1000)")}${row("price","Electricity price (৳ per kWh)")}${row("serviceKm","Service every (km)")}${row("tyreDays","Tyre check every (days)")}${row("low","Remind me to charge at or below (%)")}${row("hours","Full charge time, 0 to 100% (hours)")}${row("target","Charging alarm at (%)")}${row("warranty","Warranty ends","date")}<button class="go" onclick="saveP()">Save</button></div>
   <div class="card"><h2>Backup</h2><p class="mut">Data stays on this phone. Export a copy now and then.</p><button onclick="exp()">Export</button><label for="imp">Restore from a backup file</label><input id="imp" type="file" accept=".json" onchange="imp(this)"></div>`}
 };
-function charge(){const a=readPct("cf"),b=readPct("ct");if(a==null||b==null)return;if(b<=a)return alert("The after value must be higher than the before value.");const s=$("#cc").value;S.charges.push({t:Date.now(),from:a,to:b,cost:s===""?S.p.kwh*(b-a)/100*S.p.price:+s});save();render()}
+const chgMs=()=>S.chg.done+(S.chg.since?Date.now()-S.chg.since:0);
+const chgPct=()=>Math.min(100,S.chg.from+chgMs()/(S.p.hours*36e5)*100);
+const toPct=x=>Math.max(0,(x-chgPct())/100*S.p.hours*36e5);
+const hm=ms=>{const m=Math.ceil(ms/60000);return m<60?m+" min":Math.floor(m/60)+" h "+m%60+" min"};
+function wav(sec,sample){const R=8000,n=R*sec,d=new DataView(new ArrayBuffer(44+n*2)),w=(o,t)=>[...t].forEach((c,i)=>d.setUint8(o+i,c.charCodeAt(0)));
+  w(0,"RIFF");d.setUint32(4,36+n*2,true);w(8,"WAVEfmt ");d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,R,true);d.setUint32(28,R*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,"data");d.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++)d.setInt16(44+i*2,sample(i/R),true);return URL.createObjectURL(new Blob([d],{type:"audio/wav"}))}
+const QUIET=wav(10,t=>60*Math.sin(2*Math.PI*30*t)),LOUD=wav(10,t=>t%1<.6?(t%.2<.1?30000:22000)*Math.sign(Math.sin(2*Math.PI*950*t)):0);
+const au=new Audio();au.loop=true;let ringing="",testAt=0;
+function play(src,title){if(au.src!==src)au.src=src;au.play().catch(()=>{});if("mediaSession" in navigator)navigator.mediaSession.metadata=new MediaMetadata({title,artist:"Scooty Log"})}
+function guard(){play(QUIET,"Charging alarm is on")}
+function hush(){ringing="";testAt=0;au.pause();au.removeAttribute("src");navigator.vibrate?.(0)}
+function stopAlarm(){hush();if(S.chg?.since&&!S.chg.alerted)guard();render()}
+function testAlarm(){testAt=Date.now()+120000;guard();alert("Test started. Now press Home and lock your phone. The alarm should ring in 2 minutes.")}
+function chgStart(){const v=readPct("cf");if(v==null)return;if(S.active)return alert("Stop the ride first.");S.chg={from:v,done:0,since:Date.now(),alerted:v>=S.p.target};if(!S.chg.alerted)guard();if(window.Notification&&Notification.permission=="default")Notification.requestPermission();save();render()}
+function chgPause(){const c=S.chg;if(c.since){c.done=chgMs();c.since=null;hush()}else{c.since=Date.now();if(!c.alerted)guard()}save();render()}
+function chgStop(){const b=readPct("cn");if(b==null)return;const a=S.chg.from;if(b<a)return alert("The battery now cannot be lower than when you started.");S.charges.push({t:Date.now(),from:a,to:b,ms:chgMs(),cost:S.p.kwh*(b-a)/100*S.p.price});S.chg=null;hush();save();render();alert("Charge saved. Battery is now "+b+"%.")}
+function chgCancel(){if(confirm("Discard this charging session?")){S.chg=null;hush();save();render()}}
+function ring(msg){ringing=msg;play(LOUD,msg);navigator.vibrate?.([800,300,800,300,800]);
+  if(window.Notification&&Notification.permission=="granted")navigator.serviceWorker?.ready.then(r=>r.showNotification("Scooty charging",{body:msg,icon:"icon-192.png",vibrate:[800,300,800],requireInteraction:true})).catch(()=>{});
+  render()}
+function chgTick(){if(testAt&&Date.now()>=testAt){testAt=0;ring("Test alarm. The background alarm worked.")}
+  const c=S.chg;if(!c)return;const v=chgPct();
+  if(!c.alerted&&v>=S.p.target){c.alerted=true;save();const left=toPct(100);ring(`About ${Math.floor(v)}% charged. ${left?"About "+hm(left)+" more to reach 100%.":"Charging time is complete."}`)}
+  if($("#cl")){$("#cl").innerHTML=stat("~"+Math.floor(v)+"%",c.since?"charging":"paused")+stat(hm(chgMs()),"charged for")+stat(toPct(S.p.target)?hm(toPct(S.p.target)):"Reached","to "+S.p.target+"%")+stat(toPct(100)?hm(toPct(100)):"Full","to 100%");
+    $("#eta").textContent=c.since&&toPct(S.p.target)?`Alarm due about ${clock(Date.now()+toPct(S.p.target))}. Don't swipe the app away. Keep media volume up.`:""}}
+setInterval(chgTick,1000);
+au.addEventListener("timeupdate",chgTick);
+const alarmCard=()=>ringing?`<div class="card"><h2>🔔 ${esc(ringing)}</h2><button class="go stop" onclick="stopAlarm()">Stop alarm</button></div>`:"";
+const timerCard=()=>S.chg?`<div class="card"><h2>⚡ Charging timer</h2><div class="grid" id="cl"></div><p class="mut" id="eta"></p>${S.chg.since&&!S.chg.alerted&&au.paused?`<p><button onclick="guard();render()">🔔 Turn alarm on</button></p>`:""}<p><button onclick="chgPause()">${S.chg.since?"Pause":"Resume"}</button> <button class="small" onclick="chgCancel()">Discard</button></p>${pctInput("cn","Battery % shown now (check before stopping)",Math.floor(chgPct()))}<button class="go stop" onclick="chgStop()">Stop charging</button></div>`:`<div class="card"><h2>⚡ Charging timer</h2>${pctInput("cf","Battery % now",lastPct())}<button class="go" onclick="chgStart()">Start charging</button></div>`;
+function charge(){const a=readPct("ca"),b=readPct("ct");if(a==null||b==null)return;if(b<=a)return alert("The after value must be higher than the before value.");const s=$("#cc").value;S.charges.push({t:Date.now(),from:a,to:b,cost:s===""?S.p.kwh*(b-a)/100*S.p.price:+s});save();render()}
 function del(k,i){if(confirm("Delete this entry?")){S[k].splice(i,1);editing=null;save();render()}}
-function saveP(){for(const k of["name","claimed","kwh","price","serviceKm","tyreDays","low","warranty"]){const v=$("#p_"+k).value;if(k=="name"||k=="warranty")S.p[k]=v;else if(+v>0)S.p[k]=+v}save();render();alert("Saved")}
+function saveP(){for(const k of["name","claimed","kwh","price","serviceKm","tyreDays","low","hours","target","warranty"]){const v=$("#p_"+k).value;if(k=="name"||k=="warranty")S.p[k]=v;else if(+v>0)S.p[k]=+v}save();render();alert("Saved")}
 function exp(){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:"application/json"}));a.download="scooty-backup.json";a.click()}
 async function imp(el){try{const d=JSON.parse(await el.files[0].text());if(!Array.isArray(d.rides)||!Array.isArray(d.charges))throw 0;if(!confirm("Replace current data with this backup?"))return;S={...blank(),...d,p:{...blank().p,...d.p}};save();render()}catch(e){alert("That is not a Scooty Log backup file.")}}
-function render(){$("#title").textContent=S.p.name||"Scooty Log";$("#view").innerHTML=views[tab]();$("#nav").innerHTML=Object.keys(views).map(k=>`<button class="${k==tab?"on":""}" onclick="tab='${k}';editing=null;render()"><i aria-hidden="true">${{Ride:"🛵",History:"🗺️",Stats:"📊",Charge:"⚡",Setup:"⚙️"}[k]}</i>${k}</button>`).join("");update()}
+function render(){$("#title").textContent=S.p.name||"Scooty Log";$("#view").innerHTML=(tab!="Charge"?alarmCard():"")+views[tab]();$("#nav").innerHTML=Object.keys(views).map(k=>`<button class="${k==tab?"on":""}" onclick="tab='${k}';editing=null;render()"><i aria-hidden="true">${{Ride:"🛵",History:"🗺️",Stats:"📊",Charge:"⚡",Setup:"⚙️"}[k]}</i>${k}</button>`).join("");update();chgTick()}
 render();if(S.active)track();
 if("serviceWorker" in navigator&&location.protocol!="file:")navigator.serviceWorker.register("sw.js");
 </script>
